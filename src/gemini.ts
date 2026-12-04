@@ -1129,7 +1129,6 @@ export async function askGemini(options: {
         const hasBusy = Boolean(
           hasPendingRequest ||
             latest?.querySelector('[aria-busy="true"]') ||
-            latest?.querySelector(".processing-state-visible") ||
             latest?.querySelector(".thoughts-streaming")
         );
 
