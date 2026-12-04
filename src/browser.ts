@@ -64,9 +64,13 @@ export function getBrowserConfig(): BrowserConfig {
     /\/$/,
     ""
   );
-  const userDataDir =
-    process.env.GEMINI_WEB_USER_DATA_DIR || path.join(PROJECT_ROOT, ".browser-profile");
   const browserPath = resolveBrowserExecutable();
+  const browserTag = browserPath
+    ? path.basename(browserPath, path.extname(browserPath)).toLowerCase()
+    : "default";
+  const userDataDir =
+    process.env.GEMINI_WEB_USER_DATA_DIR ||
+    path.join(PROJECT_ROOT, `.browser-profile-${browserTag}`);
   const defaultHeadless = process.env.GEMINI_WEB_HEADLESS !== "false";
 
   return {
