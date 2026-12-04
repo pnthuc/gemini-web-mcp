@@ -299,7 +299,7 @@ export async function getGeminiPage(options?: {
     throw new Error("Không tìm thấy BrowserContext từ kết nối CDP.");
   }
 
-  const pages = context.pages();
+  const pages = context.pages().filter((p) => !p.isClosed());
 
   // 1. Prefer an existing Gemini tab or an in-progress Google auth tab
   let page =
@@ -308,7 +308,7 @@ export async function getGeminiPage(options?: {
     pages.find((p) => isGoogleAuthUrl(p.url()));
 
   // 2. Otherwise reuse a blank newtab or create a new tab
-  if (!page) {
+  if (!page || page.isClosed()) {
     page = pages.find((p) => isBlankTabUrl(p.url())) ?? (await context.newPage());
   }
 

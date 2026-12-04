@@ -69,9 +69,10 @@ export interface AskGeminiResult {
 const COMPOSER_SELECTOR =
   'rich-textarea div.ql-editor[role="textbox"][contenteditable="true"], div.ql-editor.textarea[contenteditable="true"]';
 
-const MODE_BUTTON_SELECTOR = 'button[data-test-id="bard-mode-menu-button"]';
+const MODE_BUTTON_SELECTOR =
+  'button[data-test-id="bard-mode-menu-button"], .pill-ui-logo-container button, gem-button.gds-mode-switch-button button, .logo-pill-btn button, bard-mode-switcher button';
 const MODE_LABEL_SELECTOR =
-  'div[data-test-id="logo-pill-label-container"] span.picker-primary-text, button[data-test-id="bard-mode-menu-button"]';
+  'div[data-test-id="logo-pill-label-container"] span.picker-primary-text, .pill-ui-logo-container button, gem-button.gds-mode-switch-button button, button[data-test-id="bard-mode-menu-button"]';
 
 let operationQueue: Promise<unknown> = Promise.resolve();
 
@@ -151,7 +152,11 @@ async function inspectPageState(page: Page): Promise<{
       });
 
       const modeEl = document.querySelector(modeLabelSelector);
-      const activeMode = modeEl ? (modeEl.textContent || "").trim().replace(/\s+/g, " ") : null;
+      const rawAriaMode = modeEl?.getAttribute("aria-label") || "";
+      const ariaModeMatch = rawAriaMode.match(/(?:hiện tại là|currently)\s+(.+)$/i);
+      const activeMode =
+        ariaModeMatch?.[1]?.trim() ||
+        (modeEl ? ((modeEl as HTMLElement).innerText || modeEl.textContent || "").trim().replace(/\s+/g, " ") : null);
 
       return {
         url: window.location.href,
@@ -222,9 +227,9 @@ export async function closeBrowserSession(): Promise<{ closed: boolean; message:
 export async function getAuthStatus(options?: { autoLaunch?: boolean }): Promise<AuthStatus> {
   return withPageLock(async () => {
     const config = getBrowserConfig();
-    const { page, headless } = await getGeminiPage({
+    const { page, launchedNew, headless } = await getGeminiPage({
       autoLaunch: options?.autoLaunch ?? false,
-      ensureLoaded: false,
+      ensureLoaded: options?.autoLaunch ?? false,
     });
 
     if (!page) {
@@ -243,6 +248,17 @@ export async function getAuthStatus(options?: { autoLaunch?: boolean }): Promise
         message:
           "Trình duyệt Gemini Web CDP chưa chạy. Lần đầu hãy gọi gemini_open_browser (headless: false) để đăng nhập 1 lần; sau đó các tool sẽ tự chạy ngầm ở chế độ headless không hiện cửa sổ.",
       };
+    }
+
+    if (launchedNew) {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const status = await buildAuthStatusFromPage(page, config, headless);
+        if (status.authenticated || status.inAuthFlow) {
+          return status;
+        }
+        await sleep(400);
+      }
     }
 
     return buildAuthStatusFromPage(page, config, headless);
@@ -327,27 +343,31 @@ async function requireAuthenticatedPage(): Promise<Page> {
 }
 
 async function ensureSidebarOpen(page: Page): Promise<void> {
-  const isVisible = await page.evaluate(() => {
-    const convs = document.querySelectorAll('gem-nav-list-item[data-test-id="conversation"]');
-    if (convs.length > 0) {
-      const rect = convs[0].getBoundingClientRect();
-      if (rect.width > 40 && rect.height > 10 && rect.right > 20) {
-        return true;
-      }
-    }
-    const list = document.querySelector('[data-test-id="all-conversations"]');
-    if (list) {
-      const rect = list.getBoundingClientRect();
-      if (rect.width > 60 && rect.right > 40) {
-        return true;
-      }
-    }
-    return false;
-  });
+  const isReadyWithTitles = async () =>
+    page.evaluate(() => {
+      const convs = Array.from(
+        document.querySelectorAll('gem-nav-list-item[data-test-id="conversation"]')
+      );
+      if (convs.length === 0) return false;
+      const hasVisibleTitle = convs.some((item) => {
+        const rect = item.getBoundingClientRect();
+        const titleText = (
+          item.querySelector("span.title-text")?.textContent ||
+          item.querySelector("a")?.getAttribute("aria-label") ||
+          ""
+        ).trim();
+        return rect.width > 80 && rect.height > 10 && titleText.length > 0;
+      });
+      return hasVisibleTitle;
+    });
 
-  if (isVisible) return;
+  if (await isReadyWithTitles()) return;
 
   const toggleSelectors = [
+    'button[aria-label*="Mở trình đơn"]',
+    'button[aria-label*="Open menu"]',
+    'button[aria-label*="Mở thanh bên"]',
+    'button[aria-label*="Expand"]',
     'button:has(mat-icon[fonticon="side_nav"])',
     'button:has(mat-icon[fonticon="menu"])',
     ".close-sidenav-button button",
@@ -357,9 +377,11 @@ async function ensureSidebarOpen(page: Page): Promise<void> {
   for (const sel of toggleSelectors) {
     const btn = page.locator(sel).first();
     if ((await btn.count()) > 0 && (await btn.isVisible())) {
+      const expanded = await btn.getAttribute("aria-expanded").catch(() => null);
+      if (expanded === "true") continue;
       await btn.click();
-      await sleep(500);
-      return;
+      await sleep(700);
+      if (await isReadyWithTitles()) return;
     }
   }
 }
@@ -708,7 +730,11 @@ async function extractTurnsFromPage(
       }
 
       const modeEl = document.querySelector(modeLabelSelector);
-      const activeMode = modeEl ? (modeEl.textContent || "").trim().replace(/\s+/g, " ") : null;
+      const rawAriaMode = modeEl?.getAttribute("aria-label") || "";
+      const ariaModeMatch = rawAriaMode.match(/(?:hiện tại là|currently)\s+(.+)$/i);
+      const activeMode =
+        ariaModeMatch?.[1]?.trim() ||
+        (modeEl ? ((modeEl as HTMLElement).innerText || modeEl.textContent || "").trim().replace(/\s+/g, " ") : null);
 
       return { title, activeMode, turns };
     },
@@ -802,11 +828,17 @@ export async function readConversation(options?: {
 
 async function readModeOptionsFromOpenMenu(page: Page): Promise<ModeOption[]> {
   return page.evaluate(() => {
-    const items = Array.from(
-      document.querySelectorAll(
-        '.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane .mat-mdc-menu-item, .cdk-overlay-pane button.bard-mode-list-button'
-      )
+    const radioItems = Array.from(
+      document.querySelectorAll('.cdk-overlay-pane [role="menuitemradio"]')
     );
+    const items =
+      radioItems.length > 0
+        ? radioItems
+        : Array.from(
+            document.querySelectorAll(
+              '.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane .mat-mdc-menu-item, .cdk-overlay-pane button.bard-mode-list-button'
+            )
+          );
 
     const results: Array<{ name: string; description: string; selected: boolean }> = [];
     const seen = new Set<string>();
@@ -814,6 +846,8 @@ async function readModeOptionsFromOpenMenu(page: Page): Promise<ModeOption[]> {
     for (const el of items) {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
+      if (el.classList.contains("expandable") || el.closest(".expandable")) continue;
+
       const rawText = ((el as HTMLElement).innerText || el.textContent || "").trim();
       if (!rawText) continue;
 
@@ -823,12 +857,14 @@ async function readModeOptionsFromOpenMenu(page: Page): Promise<ModeOption[]> {
         .filter(Boolean);
       const name = lines[0] || rawText;
       const description = lines.slice(1).join(" ");
-      if (seen.has(name.toLowerCase())) continue;
-      seen.add(name.toLowerCase());
+      const key = `${name}|${description}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
 
       const selected =
         el.getAttribute("aria-checked") === "true" ||
         el.getAttribute("aria-selected") === "true" ||
+        el.classList.contains("selected") ||
         el.classList.contains("is-selected") ||
         Boolean(el.querySelector('mat-icon[fonticon="check"], mat-icon[fonticon="check_circle"]'));
 
@@ -836,6 +872,18 @@ async function readModeOptionsFromOpenMenu(page: Page): Promise<ModeOption[]> {
     }
     return results;
   });
+}
+
+async function readActiveModeLabel(page: Page): Promise<string | null> {
+  return page.evaluate((selector) => {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    const aria = el.getAttribute("aria-label") || "";
+    const m = aria.match(/(?:hiện tại là|currently)\s+(.+)$/i);
+    if (m?.[1]?.trim()) return m[1].trim();
+    const txt = ((el as HTMLElement).innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+    return txt || null;
+  }, MODE_LABEL_SELECTOR);
 }
 
 export async function listModes(): Promise<{
@@ -846,16 +894,13 @@ export async function listModes(): Promise<{
     const page = await requireAuthenticatedPage();
 
     const modeBtn = page.locator(MODE_BUTTON_SELECTOR).first();
-    if ((await modeBtn.count()) === 0) {
+    try {
+      await modeBtn.waitFor({ state: "visible", timeout: 5000 });
+    } catch {
       return { currentMode: null, availableModes: [] };
     }
 
-    const currentMode = await page
-      .locator(MODE_LABEL_SELECTOR)
-      .first()
-      .innerText()
-      .then((t) => t.trim().replace(/\s+/g, " "))
-      .catch(() => null);
+    const currentMode = await readActiveModeLabel(page);
 
     await modeBtn.click();
     await sleep(450);
@@ -875,12 +920,7 @@ async function selectModeOnPage(page: Page, targetMode: string): Promise<string 
     return null;
   }
 
-  const currentLabel = await page
-    .locator(MODE_LABEL_SELECTOR)
-    .first()
-    .innerText()
-    .then((t) => t.trim().replace(/\s+/g, " "))
-    .catch(() => "");
+  const currentLabel = (await readActiveModeLabel(page)) ?? "";
 
   if (currentLabel.toLowerCase().includes(normalizedTarget)) {
     return currentLabel;
@@ -892,12 +932,13 @@ async function selectModeOnPage(page: Page, targetMode: string): Promise<string 
   const clicked = await page.evaluate((target) => {
     const items = Array.from(
       document.querySelectorAll(
-        '.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane .mat-mdc-menu-item, .cdk-overlay-pane button.bard-mode-list-button'
+        '.cdk-overlay-pane [role="menuitemradio"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane .mat-mdc-menu-item, .cdk-overlay-pane button.bard-mode-list-button'
       )
     );
     for (const el of items) {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
+      if (el.classList.contains("expandable")) continue;
       const text = ((el as HTMLElement).innerText || el.textContent || "").trim().toLowerCase();
       if (text.includes(target)) {
         (el as HTMLElement).click();
@@ -915,12 +956,7 @@ async function selectModeOnPage(page: Page, targetMode: string): Promise<string 
   }
 
   await sleep(400);
-  return page
-    .locator(MODE_LABEL_SELECTOR)
-    .first()
-    .innerText()
-    .then((t) => t.trim().replace(/\s+/g, " "))
-    .catch(() => targetMode);
+  return (await readActiveModeLabel(page)) ?? targetMode;
 }
 
 async function startFreshChat(page: Page): Promise<void> {
