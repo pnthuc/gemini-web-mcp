@@ -1028,12 +1028,13 @@ async function clickSendButton(page: Page): Promise<void> {
   await sleep(250);
 
   const sendSelectors = [
+    'input-area-v2 button:has(mat-icon[fonticon="arrow_upward"])',
+    'input-area-v2 button:has(mat-icon[fonticon="send"])',
+    'input-area-v2 button[aria-label*="Gửi"]',
+    'input-area-v2 button[aria-label*="Send"]',
     'button.send-button:not(.stop)',
     'button[data-test-id="send-button"]',
     '.send-button-container button:not(.stop)',
-    'button[aria-label*="Gửi"]',
-    'button[aria-label*="Send"]',
-    'button:has(mat-icon[fonticon="send"])',
   ];
 
   const deadline = Date.now() + 3000;
@@ -1123,8 +1124,11 @@ export async function askGemini(options: {
           return r.width > 0 && r.height > 0;
         });
 
+        const hasPendingRequest = document.querySelectorAll("pending-request").length > 0;
+
         const hasBusy = Boolean(
-          latest?.querySelector('[aria-busy="true"]') ||
+          hasPendingRequest ||
+            latest?.querySelector('[aria-busy="true"]') ||
             latest?.querySelector(".processing-state-visible") ||
             latest?.querySelector(".thoughts-streaming")
         );

@@ -44,10 +44,10 @@ export function resolveBrowserExecutable(): string | null {
     path.join(programFiles, "Google", "Chrome", "Application", "chrome.exe"),
     path.join(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"),
     path.join(localAppData, "Google", "Chrome", "Application", "chrome.exe"),
-    path.join(programFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-    path.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
     path.join(programFilesX86, "Microsoft", "Edge", "Application", "msedge.exe"),
     path.join(programFiles, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(programFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    path.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
   ];
 
   for (const candidate of candidates) {
